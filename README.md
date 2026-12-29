@@ -3,73 +3,140 @@
 > **重要说明：本项目针对河海大学校园网认证系统（ePortal，<http://eportal.hhu.edu.cn/>）开发。**
 > 本项目是第三方工具，不是河海大学官方软件，不代表学校发布、认可或提供支持。
 
-面向河海大学 ePortal 的 Windows 校园网守护程序。它不使用 Chrome/ChromeDriver，直接识别并调用认证接口。
+面向河海大学 ePortal 的 Windows 校园网自动认证工具。它不使用 Chrome/ChromeDriver，直接识别并调用认证接口。
 
-公开仓库：<https://github.com/CosmoYeh/HHU-campus-net-guard>  
-打包下载：<https://github.com/CosmoYeh/HHU-campus-net-guard/releases/latest>
+- 公开仓库：<https://github.com/CosmoYeh/HHU-campus-net-guard>
+- 最新压缩包：<https://github.com/CosmoYeh/HHU-campus-net-guard/releases/latest>
 
-## 功能
+## 给其他电脑使用：完整步骤
 
-- 后台计划任务使用无控制台窗口的 `CampusNetGuardBg.exe`，玩游戏或全屏应用时不会弹出命令框。
-- 提供图形配置器 `CampusNetGuardConfig.exe`，直接放在工程根目录，不安装到系统其他位置，也不创建桌面或开始菜单快捷方式；可修改账号、密码、运营商、认证地址、网络配置名和 IPv6 设置。
-- 登录 Windows 后延迟 1 秒启动；计划任务每 30 分钟检查一次，并在网卡连接校园网约 2 秒后立即触发。
-- 系统从睡眠恢复后延迟 2 秒触发一次；任务本身不主动唤醒电脑，唤醒仍由用户的定时任务控制。
-- 发现认证跳转页后跳过无用的 TCP 探测并直接登录，只有旧租约、地址或 DNS 异常时才执行释放/续租。
-- 只在识别为校园网时操作网卡。识别依据为 Windows 网络配置文件 `Hohai University`、指定的 Wi-Fi SSID 或网卡匹配词；热点网络不会被释放租约。
-- 从热点切换到校园网、地址无效或初次检查失败时，对校园网网卡执行 `release → flushdns → renew`，处理旧租约。
-- 同时检查 IP 连通性、系统 DNS 解析（默认包含 `www.douyin.com` 和 `www.baidu.com`）和 HTTP/HTTPS 联网。
-- DNS 失败时依次执行刷新缓存、续租、把网卡 DNS 恢复为 DHCP 下发值；仍失败时才使用备用公共 DNS。
-- 无论通过有线还是无线连接，只要活动网络配置文件识别为 `Hohai University`，就自动禁用实际承载该网络的那块网卡（例如 `以太网 3` 或 `WLAN`）的 IPv6 绑定；切换到热点或其他网络时立即恢复原网卡 IPv6，卸载时也会恢复。
-- 直接读取认证页面，自动识别是否启用站内 RSA 加密，不依赖固定公钥或浏览器组件。
-- 密码通过 Windows DPAPI（本机范围）加密，配置文件、命令行和日志均不保存明文密码。
+适用于 64 位 Windows 10/11。每台电脑都需要输入使用者自己的校园网账号和密码。
 
-## 安装
+1. 从 GitHub Releases 下载 `HHU-campus-net-guard.zip` 并解压。
+2. 进入解压后的 `HHU-campus-net-guard` 文件夹。
+3. 双击 **`install.cmd`**。
+4. Windows 弹出管理员权限提示时点击“是”。
+5. 在自动打开的黑色窗口中输入自己的账号和密码。
+6. 看到“安装完成”后按任意键关闭窗口。之后不需要手动启动任何程序。
 
-1. 直接双击工程目录中的 `install.cmd`，在 UAC 提示中点击“是”。它会自动以管理员权限调用内部脚本 `deploy-core.ps1`，不需要手动打开 PowerShell。
-2. 也可以手动在管理员 PowerShell 中运行：
+### 安装时窗口会询问什么
 
-   ```powershell
-   .\deploy-core.ps1 -Ssids '校园 Wi-Fi 的 SSID'
-   ```
+| 提示 | 怎么填写 |
+| --- | --- |
+| 校园网账号 | 必填，填写使用者自己的河海大学校园网账号。 |
+| 校园 Wi-Fi SSID | 可选。只用有线或 Windows 网络名已经是 `Hohai University` 时可留空；使用校园 Wi-Fi 时也可填写实际 SSID。 |
+| 额外网卡匹配词 | 通常直接按回车留空。 |
+| 校园网密码 | 必填，输入时只显示 `*`。 |
+| 再次输入密码 | 填写相同密码。 |
 
-   默认使用中国移动出口 `-Service _service_1`；如使用校园网、电信或联通，可分别改为 `_service_0`、`_service_2`、`_service_3`。
-3. 按提示在终端里输入账号和密码。密码输入时显示为 `*`，不要通过聊天或命令行参数传递。
+安装程序默认使用：
 
-以后需要修改账号、密码或运营商时，进入解压后的工程目录 `HHU-campus-net-guard`，直接双击 `CampusNetGuardConfig.exe`，不需要使用命令行。配置器中的“新密码”留空会保留原密码，只有需要改密时才填写。
+- 认证入口：`http://eportal.hhu.edu.cn/`
+- 运营商：中国移动 `_service_1`
+- 校园网 Windows 配置名：`Hohai University`
 
-安装后可用以下命令检查：
+因此，同为中国移动出口的河海大学用户只需安装并输入自己的账号密码。
+
+如果使用者选择的是校园网、中国电信或中国联通，或者认证入口、网络配置名不同，请在安装后按下一节修改配置；不需要重新安装。
+
+## 修改账号、密码或运营商
+
+修改配置**不使用命令行**，也不需要重新安装。
+
+1. 进入解压后的 `HHU-campus-net-guard` 文件夹。
+2. 双击 **`CampusNetGuardConfig.exe`**。
+3. 在 Windows 管理员权限提示中点击“是”。
+4. 修改对应字段。
+5. 点击 **“保存配置”**，看到“保存成功”即可。
+
+配置窗口字段说明：
+
+| 字段 | 说明 |
+| --- | --- |
+| 认证入口 URL | 默认是 `http://eportal.hhu.edu.cn/`。同校不需要修改；换到使用其他 ePortal 地址的校区时再修改。 |
+| 运营商 / 出口 | 选择校园网 `_service_0`、中国移动 `_service_1`、中国电信 `_service_2` 或中国联通 `_service_3`。 |
+| 校园网配置名 | 默认 `Hohai University`。这是 Windows“网络和 Internet → 网络属性”中显示的网络配置名。 |
+| 校园 Wi-Fi SSID | 可选，多个 SSID 用逗号分隔。只按页面默认网络名识别时可以留空。 |
+| 校园网账号 | 修改为新账号。 |
+| 新密码 | 密码不变时留空；要改密码时填写新密码。 |
+| 确认新密码 | 改密码时再次输入相同的新密码；不改密码时留空。 |
+| IPv6 设置 | 默认勾选：识别为 `Hohai University` 时禁用当前活动校园网网卡的 IPv6，避免不完整的 IPv6 出口导致部分软件异常。 |
+
+保存后立即写入配置。下一次定时检查、网络切换或系统唤醒时，后台程序会自动使用新配置，不需要重启电脑或重新安装。
+
+配置器只放在工程文件夹内，不创建桌面或开始菜单快捷方式，也不复制到其他目录。
+
+## 卸载
+
+1. 进入解压后的 `HHU-campus-net-guard` 文件夹。
+2. 双击 **`uninstall.cmd`**。
+3. 在管理员权限提示中点击“是”。
+4. 等待显示清理完成。
+
+卸载程序会删除：
+
+- `CampusNetGuard` 计划任务和全部触发器；
+- 正在运行的后台程序；
+- `C:\ProgramData\CampusNetGuard` 中的程序、账号密码配置、状态和日志；
+- 程序曾经创建过的旧快捷方式；
+- 如果程序禁用过某块网卡的 IPv6，会恢复该网卡 IPv6；
+- 如果程序修改过 DNS，会把对应网卡恢复为 DHCP 下发 DNS。
+
+卸载默认不保留日志。解压后的 `HHU-campus-net-guard` 工程文件夹会保留，以便以后重新安装；如连安装文件也不需要，卸载成功后手动删除该文件夹即可。
+
+## 自动运行方式
+
+后台任务使用无控制台窗口的 `CampusNetGuardBg.exe`，游戏或全屏应用运行时不会弹出命令框。
+
+- 登录 Windows 后延迟 1 秒检查；
+- 活动网卡连接 `Hohai University` 后约 2 秒检查并认证；
+- 系统从睡眠/休眠恢复后约 2 秒检查并认证；
+- 从其他网络切换到校园网时自动触发；
+- 每 30 分钟定时检查作为兜底；
+- 计划任务本身不主动唤醒电脑，也不修改热点或其他非校园网络的租约。
+
+程序会同时检查 IPv4、DNS 解析、HTTP/HTTPS 联网和校园认证状态。检测到校园认证页后直接登录；只有旧租约、地址或 DNS 异常时才执行 `release → flushdns → renew` 或 DNS 恢复操作。
+
+## 安全说明
+
+- 工程包和 Release ZIP 不包含使用者的账号、密码、密文、状态或日志。
+- 密码使用 Windows DPAPI 在本机加密保存；配置文件、命令行和日志均不保存明文密码。
+- 配置文件只写入当前电脑的 `C:\ProgramData\CampusNetGuard`，不会上传到 GitHub 或其他服务器。
+- 程序只会把校园网凭据提交到配置的校园认证入口，不包含遥测或第三方上传服务。
+- 校园门户本身使用 HTTP，传输安全性取决于学校网络；这是学校认证系统本身的限制。
+
+## 高级命令行（普通使用者不需要）
+
+安装后可以只读检查：
 
 ```powershell
 & "$env:ProgramData\CampusNetGuard\CampusNetGuard.exe" diagnose
 & "$env:ProgramData\CampusNetGuard\CampusNetGuard.exe" status
+```
+
+立即运行一次后台任务：
+
+```powershell
 Start-ScheduledTask -TaskName CampusNetGuard
 ```
 
-日志位于 `C:\ProgramData\CampusNetGuard\logs\guard.log`。
-
-## 常用操作
+查看日志：
 
 ```powershell
-# 立即执行一次完整检查/认证
-Start-ScheduledTask -TaskName CampusNetGuard
+Get-Content "$env:ProgramData\CampusNetGuard\logs\guard.log" -Tail 50
+```
 
-# 只对校园网网卡执行续租并恢复 DHCP DNS
-& "$env:ProgramData\CampusNetGuard\CampusNetGuard.exe" reset-network
+从源码重新构建：
 
-# 修改账号、密码、SSID 或出口
-.\deploy-core.ps1 -Reconfigure -Ssids '校园 Wi-Fi 的 SSID'
+```powershell
+.\build.ps1
+```
 
-# 卸载计划任务和程序（保留日志）
-.\remove-core.ps1 -KeepLogs
+手动运行内部部署或卸载脚本：
 
-# 完全卸载
+```powershell
+.\deploy-core.ps1
 .\remove-core.ps1
 ```
 
-也可以直接在工程目录双击 `uninstall.cmd`。它会自动请求管理员权限，并完全删除计划任务、安装目录、配置、状态、日志和后台程序；如果程序曾禁用 IPv6 或调整 DNS，会先恢复对应网卡设置。工程目录本身会保留，方便以后重新部署；如需连安装包也不再保留，可在移除成功后手动删除整个 `HHU-campus-net-guard` 文件夹。
-
-## 注意
-
-- 校园认证入口和登录页使用 HTTP，传输安全性取决于校园网本身。本程序不会把密码发送到配置的校园认证地址之外的服务器。
-- 程序不会改写 Wi-Fi 密码、Windows 网络配置文件或代理设置；它只会在已识别的校园网网卡上续租、刷新 DNS 缓存并恢复 DNS 获取方式。
-- 若校园网更换认证系统或加密方式，运行 `diagnose` 后查看日志中的页面识别信息，再更新程序。
+日常使用只需双击 `install.cmd`、`CampusNetGuardConfig.exe` 和 `uninstall.cmd`，不需要运行这些内部脚本。
