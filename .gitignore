@@ -1,0 +1,9 @@
+# Local runtime data must never be committed.
+config.json
+state.json
+*.log
+*.tmp
+
+# Local editor/build artifacts.
+.vs/
+*.user

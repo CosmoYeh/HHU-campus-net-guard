@@ -1,0 +1,156 @@
+﻿param(
+    [switch]$Reconfigure,
+    [string]$Service = '_service_1',
+    [string]$Profiles = 'Hohai University',
+    [string]$Ssids = '',
+    [string]$Adapters = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$builtExe = Join-Path $projectRoot 'dist\CampusNetGuard.exe'
+$builtBackgroundExe = Join-Path $projectRoot 'dist\CampusNetGuardBg.exe'
+$builtConfigUi = Join-Path $projectRoot 'CampusNetGuardConfig.exe'
+$installDir = Join-Path $env:ProgramData 'CampusNetGuard'
+$installedExe = Join-Path $installDir 'CampusNetGuard.exe'
+$installedBackgroundExe = Join-Path $installDir 'CampusNetGuardBg.exe'
+$configPath = Join-Path $installDir 'config.json'
+$taskName = 'CampusNetGuard'
+
+$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal = [Security.Principal.WindowsPrincipal]$identity
+if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw '请以管理员身份双击 install.cmd。'
+}
+
+if (-not (Test-Path -LiteralPath $builtExe) -or -not (Test-Path -LiteralPath $builtBackgroundExe) -or -not (Test-Path -LiteralPath $builtConfigUi)) {
+    & (Join-Path $projectRoot 'build.ps1')
+    if (-not (Test-Path -LiteralPath $builtExe) -or -not (Test-Path -LiteralPath $builtBackgroundExe) -or -not (Test-Path -LiteralPath $builtConfigUi)) { throw '未找到编译产物。' }
+}
+
+New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+Copy-Item -LiteralPath $builtExe -Destination $installedExe -Force
+Copy-Item -LiteralPath $builtBackgroundExe -Destination $installedBackgroundExe -Force
+$staleInstalledConfigUi = Join-Path $installDir 'CampusNetGuardConfig.exe'
+if (Test-Path -LiteralPath $staleInstalledConfigUi) {
+    Remove-Item -LiteralPath $staleInstalledConfigUi -Force
+}
+
+if ($Reconfigure -or -not (Test-Path -LiteralPath $configPath)) {
+    $setupArgs = @(
+        'setup'
+        '--portal'
+        'http://eportal.hhu.edu.cn/'
+        '--service'
+        $Service
+        '--profiles'
+        $Profiles
+    )
+    if (-not [string]::IsNullOrWhiteSpace($Ssids)) {
+        $setupArgs += @('--ssids', $Ssids)
+    }
+    if (-not [string]::IsNullOrWhiteSpace($Adapters)) {
+        $setupArgs += @('--adapters', $Adapters)
+    }
+    & $installedExe @setupArgs
+    if ($LASTEXITCODE -ne 0) { throw '交互配置失败。' }
+}
+
+$aclArgs = @(
+    $installDir
+    '/inheritance:r'
+    '/grant:r'
+    'SYSTEM:(OI)(CI)F'
+    'BUILTIN\Administrators:(OI)(CI)F'
+)
+& icacls.exe @aclArgs | Out-Null
+if ($LASTEXITCODE -ne 0) { throw '设置安装目录权限失败。' }
+
+$sid = $identity.User.Value
+$escapableExe = [Security.SecurityElement]::Escape($installedBackgroundExe)
+$escapedDir = [Security.SecurityElement]::Escape($installDir)
+$taskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>CampusNetGuard installer</Author>
+    <Description>校园网联网检测、租约/DNS 修复和自动认证</Description>
+    <URI>\$taskName</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <LogonTrigger>
+      <Enabled>true</Enabled>
+      <UserId>$sid</UserId>
+      <Delay>PT1S</Delay>
+    </LogonTrigger>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT30M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-01T00:05:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Delay>PT2S</Delay>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-NetworkProfile/Operational"&gt;&lt;Select Path="Microsoft-Windows-NetworkProfile/Operational"&gt;*[System[(EventID=10000)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+    </EventTrigger>
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Delay>PT2S</Delay>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and (EventID=1)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+    </EventTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$sid</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>true</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT10M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$escapableExe</Command>
+      <Arguments>run --quiet</Arguments>
+      <WorkingDirectory>$escapedDir</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+$taskXmlFile = Join-Path $installDir 'task.xml'
+[IO.File]::WriteAllText($taskXmlFile, $taskXml, [Text.Encoding]::Unicode)
+
+& schtasks.exe /Create /TN $taskName /XML $taskXmlFile /F | Out-Null
+$createExit = $LASTEXITCODE
+Remove-Item -LiteralPath $taskXmlFile -Force -ErrorAction SilentlyContinue
+if ($createExit -ne 0) { throw "注册计划任务失败，退出码：$createExit" }
+
+Write-Host '安装完成。'
+Write-Host "控制台程序：$installedExe"
+Write-Host "后台程序：$installedBackgroundExe"
+Write-Host "配置器（工程目录）：$builtConfigUi"
+Write-Host "配置：$configPath"
+Write-Host "日志：$(Join-Path $installDir 'logs\guard.log')"
+Write-Host "计划任务：$taskName（登录后启动 + 每 30 分钟 + 校园网络切换 + 睡眠恢复后）"
+Write-Host '可执行 Start-ScheduledTask -TaskName CampusNetGuard 立即测试，或运行：'
+Write-Host "  `"$installedExe`" diagnose"
