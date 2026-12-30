@@ -2131,7 +2131,7 @@ namespace CampusNetGuard
                         }
                         bool force = args.Any(delegate(string a) { return a.Equals("--force", StringComparison.OrdinalIgnoreCase); });
                         return GuardEngine.RunOnce(config, quiet, false, force);
-                    }, command == "run" || command == "once" ? 12000 : 0);
+                    }, command == "run" || command == "once" ? 40000 : 0);
                 }
                 if (command == "reset-network")
                 {
