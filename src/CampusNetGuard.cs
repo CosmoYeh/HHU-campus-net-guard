@@ -791,6 +791,23 @@ namespace CampusNetGuard
             return false;
         }
 
+        public static bool SetIpv6BindingWithRetries(
+            GuardConfig config,
+            string adapterName,
+            bool enabled,
+            string reason,
+            int attempts)
+        {
+            attempts = Math.Max(1, attempts);
+            for (int attempt = 1; attempt <= attempts; attempt++)
+            {
+                string attemptReason = attempt == 1 ? reason : reason + "（重试 " + attempt + "/" + attempts + "）";
+                if (SetIpv6Binding(config, adapterName, enabled, attemptReason)) return true;
+                if (attempt < attempts) Thread.Sleep(500);
+            }
+            return false;
+        }
+
         public static bool SetFallbackDns(GuardConfig config, string adapterName)
         {
             if (string.IsNullOrWhiteSpace(adapterName) || config.FallbackDnsServers == null ||
@@ -1485,8 +1502,8 @@ namespace CampusNetGuard
                     {
                         keptPending = null;
                     }
-                    else if (NetworkManager.SetIpv6Binding(
-                        config, state.PendingIpv6RestoreAdapterName, true, "已离开校园网，补恢复待恢复网卡的 IPv6"))
+                    else if (NetworkManager.SetIpv6BindingWithRetries(
+                        config, state.PendingIpv6RestoreAdapterName, true, "已离开校园网，补恢复待恢复网卡的 IPv6", 3))
                     {
                         keptPending = null;
                     }
@@ -1524,8 +1541,8 @@ namespace CampusNetGuard
             if (!diagnosisOnly)
             {
                 if (!string.IsNullOrWhiteSpace(state.PendingIpv6RestoreAdapterName) &&
-                    NetworkManager.SetIpv6Binding(
-                        config, state.PendingIpv6RestoreAdapterName, true, "补恢复之前未成功的旧网卡 IPv6"))
+                    NetworkManager.SetIpv6BindingWithRetries(
+                        config, state.PendingIpv6RestoreAdapterName, true, "补恢复之前未成功的旧网卡 IPv6", 3))
                 {
                     state.PendingIpv6RestoreAdapterName = null;
                 }
@@ -1910,13 +1927,8 @@ namespace CampusNetGuard
                     }
                     if (restoreIpv6Attempted)
                     {
-                        restoreIpv6Ok = NetworkManager.SetIpv6Binding(
-                            config, oldIpv6Adapter, true, "并发快速认证时同步恢复旧校园网网卡的 IPv6");
-                        if (!restoreIpv6Ok)
-                        {
-                            restoreIpv6Ok = NetworkManager.SetIpv6Binding(
-                                config, oldIpv6Adapter, true, "旧校园网网卡 IPv6 恢复重试");
-                        }
+                        restoreIpv6Ok = NetworkManager.SetIpv6BindingWithRetries(
+                            config, oldIpv6Adapter, true, "并发快速认证时同步恢复旧校园网网卡的 IPv6", 8);
                     }
                     if (restoreDnsAttempted)
                     {

@@ -256,6 +256,39 @@ $createWlanExit = $LASTEXITCODE
 Remove-Item -LiteralPath $wlanConnectTaskXmlFile -Force -ErrorAction SilentlyContinue
 if ($createWlanExit -ne 0) { throw "注册无线提前认证任务失败，退出码：$createWlanExit" }
 
+$nlaKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters\Internet'
+$ncsPolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\NetworkConnectivityStatusIndicator'
+$policyBackupPath = Join-Path $installDir 'network-policy-backup.json'
+if (-not (Test-Path -LiteralPath $policyBackupPath)) {
+    $nlaItem = Get-Item -LiteralPath $nlaKey -ErrorAction Stop
+    $activeExists = $nlaItem.Property -contains 'EnableActiveProbing'
+    $activeValue = if ($activeExists) {
+        [int](Get-ItemProperty -LiteralPath $nlaKey -Name 'EnableActiveProbing' -ErrorAction Stop).EnableActiveProbing
+    } else {
+        1
+    }
+    $policyKeyExisted = Test-Path -LiteralPath $ncsPolicyKey
+    $policyItem = if ($policyKeyExisted) { Get-Item -LiteralPath $ncsPolicyKey -ErrorAction Stop } else { $null }
+    $noProbeExists = $policyItem -and ($policyItem.Property -contains 'NoActiveProbe')
+    $noProbeValue = if ($noProbeExists) {
+        [int](Get-ItemProperty -LiteralPath $ncsPolicyKey -Name 'NoActiveProbe' -ErrorAction Stop).NoActiveProbe
+    } else {
+        0
+    }
+    $backup = [pscustomobject]@{
+        ActiveProbingExists = $activeExists
+        ActiveProbingValue = $activeValue
+        NcsPolicyKeyExisted = $policyKeyExisted
+        NoActiveProbeExists = $noProbeExists
+        NoActiveProbeValue = $noProbeValue
+    }
+    [IO.File]::WriteAllText($policyBackupPath, ($backup | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
+}
+New-ItemProperty -LiteralPath $nlaKey -Name 'EnableActiveProbing' -PropertyType DWord -Value 0 -Force | Out-Null
+if (-not (Test-Path -LiteralPath $ncsPolicyKey)) { New-Item -Path $ncsPolicyKey -Force | Out-Null }
+New-ItemProperty -LiteralPath $ncsPolicyKey -Name 'NoActiveProbe' -PropertyType DWord -Value 1 -Force | Out-Null
+Write-Host '已关闭 Windows NCSI 主动探测，防止校园 Wi-Fi 自动弹出热点登录浏览器；卸载时恢复原设置。'
+
 Write-Host '安装完成。'
 Write-Host "控制台程序：$installedExe"
 Write-Host "后台程序：$installedBackgroundExe"

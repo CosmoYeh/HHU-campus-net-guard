@@ -56,6 +56,36 @@ if (Test-Path -LiteralPath $statePath) {
     }
 }
 
+$policyBackupPath = Join-Path $installDir 'network-policy-backup.json'
+if (Test-Path -LiteralPath $policyBackupPath) {
+    try {
+        $backup = Get-Content -LiteralPath $policyBackupPath -Raw | ConvertFrom-Json
+        $nlaKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters\Internet'
+        $ncsPolicyKey = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\NetworkConnectivityStatusIndicator'
+        if ($backup.ActiveProbingExists) {
+            Set-ItemProperty -LiteralPath $nlaKey -Name 'EnableActiveProbing' -Value ([int]$backup.ActiveProbingValue) -ErrorAction Stop
+        } else {
+            Remove-ItemProperty -LiteralPath $nlaKey -Name 'EnableActiveProbing' -ErrorAction SilentlyContinue
+        }
+        if ($backup.NoActiveProbeExists) {
+            Set-ItemProperty -LiteralPath $ncsPolicyKey -Name 'NoActiveProbe' -Value ([int]$backup.NoActiveProbeValue) -ErrorAction Stop
+        } else {
+            Remove-ItemProperty -LiteralPath $ncsPolicyKey -Name 'NoActiveProbe' -ErrorAction SilentlyContinue
+            if (-not $backup.NcsPolicyKeyExisted -and (Test-Path -LiteralPath $ncsPolicyKey)) {
+                $policyItem = Get-Item -LiteralPath $ncsPolicyKey -ErrorAction SilentlyContinue
+                $children = @(Get-ChildItem -LiteralPath $ncsPolicyKey -ErrorAction SilentlyContinue)
+                if ($policyItem -and $policyItem.Property.Count -eq 0 -and $children.Count -eq 0) {
+                    Remove-Item -LiteralPath $ncsPolicyKey -Force -ErrorAction SilentlyContinue
+                }
+            }
+        }
+        Write-Host '已恢复安装前的 Windows NCSI/热点提示策略。'
+    }
+    catch {
+        Write-Warning "恢复 Windows NCSI 策略失败，请手动检查：$($_.Exception.Message)"
+    }
+}
+
 if (Test-Path -LiteralPath $installDir) {
     if ($KeepLogs) {
         Get-ChildItem -LiteralPath $installDir -Force | Where-Object { $_.Name -ne 'logs' } | Remove-Item -Recurse -Force
