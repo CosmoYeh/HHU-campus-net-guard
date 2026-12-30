@@ -43,6 +43,13 @@ if (Test-Path -LiteralPath $statePath) {
                 Write-Host "已恢复网卡 IPv6：$($state.DisabledIpv6AdapterName)"
             }
         }
+        if ($state.PendingIpv6RestoreAdapterName) {
+            $binding = Get-NetAdapterBinding -Name $state.PendingIpv6RestoreAdapterName -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue
+            if ($binding -and -not $binding.Enabled) {
+                Enable-NetAdapterBinding -Name $state.PendingIpv6RestoreAdapterName -ComponentID ms_tcpip6 -Confirm:$false -ErrorAction Stop
+                Write-Host "已恢复待处理网卡 IPv6：$($state.PendingIpv6RestoreAdapterName)"
+            }
+        }
     }
     catch {
         Write-Warning "恢复网卡设置失败，请手动检查：$($_.Exception.Message)"

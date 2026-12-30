@@ -91,7 +91,7 @@
 - 登录 Windows 后延迟 1 秒检查；
 - 活动网卡连接 `Hohai University` 后约 1 秒触发检查，给 Windows 网络配置、SSID 和 DHCP 留出稳定缓冲；程序内部仍会等待 IPv4 就绪，再进入快速认证；
 - 系统从睡眠/休眠恢复后立即触发检查，已处于校园网状态时优先走无 PowerShell 的快速认证路径；
-- 从校园有线切换到匹配的校园 Wi‑Fi SSID 时，快速认证与旧网卡 IPv6 恢复、新 Wi‑Fi 网卡 IPv6 禁用会并发开始；热点 SSID 不匹配时不会进入快速认证；
+- 从校园有线切换到匹配的校园 Wi‑Fi SSID 时，快速认证与 IPv6 后台线程并发开始；IPv6 线程会先禁用新校园网网卡 IPv6，保证当前链路，再恢复旧网卡 IPv6；热点 SSID 不匹配时不会进入快速认证；
 - 从其他网络切换到校园网时自动触发；
 - 独立的 `CampusNetGuardKeepAlive` 任务每 3 分钟发送一次轻量保活请求，防止校园网因空闲自动断开认证；
 - 独立的 `CampusNetGuardWlanConnect` 任务监听 WLAN 连接成功事件（Event ID 8001），在 Windows 弹出热点登录浏览器之前尽早等待 DHCP 并开始认证；原 NetworkProfile 1 秒触发器保留为稳定兜底；

@@ -117,6 +117,7 @@ namespace CampusNetGuard
         public string LastResult { get; set; }
         public string DisabledIpv6AdapterId { get; set; }
         public string DisabledIpv6AdapterName { get; set; }
+        public string PendingIpv6RestoreAdapterName { get; set; }
         public string DnsManagedAdapterId { get; set; }
         public string DnsManagedAdapterName { get; set; }
     }
@@ -1450,6 +1451,7 @@ namespace CampusNetGuard
                 string keptName = null;
                 string keptDnsId = null;
                 string keptDnsName = null;
+                string keptPending = state.PendingIpv6RestoreAdapterName;
                 if (!diagnosisOnly && !string.IsNullOrWhiteSpace(state.DnsManagedAdapterName))
                 {
                     if (NetworkManager.SetDnsToDhcp(config, state.DnsManagedAdapterName))
@@ -1477,6 +1479,18 @@ namespace CampusNetGuard
                         keptName = state.DisabledIpv6AdapterName;
                     }
                 }
+                if (!diagnosisOnly && !string.IsNullOrWhiteSpace(state.PendingIpv6RestoreAdapterName))
+                {
+                    if (string.Equals(state.PendingIpv6RestoreAdapterName, keptName, StringComparison.OrdinalIgnoreCase))
+                    {
+                        keptPending = null;
+                    }
+                    else if (NetworkManager.SetIpv6Binding(
+                        config, state.PendingIpv6RestoreAdapterName, true, "已离开校园网，补恢复待恢复网卡的 IPv6"))
+                    {
+                        keptPending = null;
+                    }
+                }
                 Logger.Info("当前网络不属于受管理校园网（适配器=" + (snapshot.AdapterName ?? "") +
                             "，配置文件=" + (snapshot.ProfileName ?? "") + "，SSID=" + (snapshot.Ssid ?? "") +
                             "），不执行校园网认证或租约操作");
@@ -1488,6 +1502,7 @@ namespace CampusNetGuard
                     LastResult = "not-campus",
                     DisabledIpv6AdapterId = keptId,
                     DisabledIpv6AdapterName = keptName,
+                    PendingIpv6RestoreAdapterName = keptPending,
                     DnsManagedAdapterId = keptDnsId,
                     DnsManagedAdapterName = keptDnsName
                 });
@@ -1508,6 +1523,12 @@ namespace CampusNetGuard
 
             if (!diagnosisOnly)
             {
+                if (!string.IsNullOrWhiteSpace(state.PendingIpv6RestoreAdapterName) &&
+                    NetworkManager.SetIpv6Binding(
+                        config, state.PendingIpv6RestoreAdapterName, true, "补恢复之前未成功的旧网卡 IPv6"))
+                {
+                    state.PendingIpv6RestoreAdapterName = null;
+                }
                 if (!string.IsNullOrWhiteSpace(state.DnsManagedAdapterName) &&
                     !string.Equals(state.DnsManagedAdapterName, snapshot.AdapterName, StringComparison.OrdinalIgnoreCase))
                 {
@@ -1523,6 +1544,12 @@ namespace CampusNetGuard
                     if (NetworkManager.SetIpv6Binding(
                         config, state.DisabledIpv6AdapterName, true, "校园网网卡已变化，先恢复旧网卡的 IPv6"))
                     {
+                        state.DisabledIpv6AdapterId = null;
+                        state.DisabledIpv6AdapterName = null;
+                    }
+                    else
+                    {
+                        state.PendingIpv6RestoreAdapterName = state.DisabledIpv6AdapterName;
                         state.DisabledIpv6AdapterId = null;
                         state.DisabledIpv6AdapterName = null;
                     }
@@ -1589,6 +1616,7 @@ namespace CampusNetGuard
                     LastResult = "healthy",
                     DisabledIpv6AdapterId = state.DisabledIpv6AdapterId,
                     DisabledIpv6AdapterName = state.DisabledIpv6AdapterName,
+                    PendingIpv6RestoreAdapterName = state.PendingIpv6RestoreAdapterName,
                     DnsManagedAdapterId = state.DnsManagedAdapterId,
                     DnsManagedAdapterName = state.DnsManagedAdapterName
                 });
@@ -1637,6 +1665,7 @@ namespace CampusNetGuard
                     LastResult = "healthy-after-dns-repair",
                     DisabledIpv6AdapterId = state.DisabledIpv6AdapterId,
                     DisabledIpv6AdapterName = state.DisabledIpv6AdapterName,
+                    PendingIpv6RestoreAdapterName = state.PendingIpv6RestoreAdapterName,
                     DnsManagedAdapterId = state.DnsManagedAdapterId,
                     DnsManagedAdapterName = state.DnsManagedAdapterName
                 });
@@ -1662,6 +1691,7 @@ namespace CampusNetGuard
                             LastResult = "healthy-after-lease-repair",
                             DisabledIpv6AdapterId = state.DisabledIpv6AdapterId,
                             DisabledIpv6AdapterName = state.DisabledIpv6AdapterName,
+                            PendingIpv6RestoreAdapterName = state.PendingIpv6RestoreAdapterName,
                             DnsManagedAdapterId = state.DnsManagedAdapterId,
                             DnsManagedAdapterName = state.DnsManagedAdapterName
                         });
@@ -1770,6 +1800,7 @@ namespace CampusNetGuard
                 LastResult = lastResult,
                 DisabledIpv6AdapterId = state.DisabledIpv6AdapterId,
                 DisabledIpv6AdapterName = state.DisabledIpv6AdapterName,
+                PendingIpv6RestoreAdapterName = state.PendingIpv6RestoreAdapterName,
                 DnsManagedAdapterId = state.DnsManagedAdapterId,
                 DnsManagedAdapterName = state.DnsManagedAdapterName
             });
@@ -1871,7 +1902,12 @@ namespace CampusNetGuard
             {
                 networkTask = Task.Run(delegate
                 {
-                    // 网卡绑定操作在同一个后台线程里依次执行，避免两个 PowerShell 同时改网卡造成冲突。
+                    // 先禁用当前新校园网网卡 IPv6 保证正在使用的链路，再恢复旧网卡 IPv6。
+                    if (disableAttempted)
+                    {
+                        disableOk = NetworkManager.SetIpv6Binding(
+                            config, activeAdapterName, false, "并发快速认证时先禁用新校园网网卡的 IPv6");
+                    }
                     if (restoreIpv6Attempted)
                     {
                         restoreIpv6Ok = NetworkManager.SetIpv6Binding(
@@ -1885,11 +1921,6 @@ namespace CampusNetGuard
                     if (restoreDnsAttempted)
                     {
                         restoreDnsOk = NetworkManager.SetDnsToDhcp(config, oldDnsAdapter);
-                    }
-                    if (disableAttempted && (!restoreIpv6Attempted || restoreIpv6Ok))
-                    {
-                        disableOk = NetworkManager.SetIpv6Binding(
-                            config, activeAdapterName, false, "并发快速认证时同步禁用新校园网网卡的 IPv6");
                     }
                 });
             }
@@ -1932,10 +1963,22 @@ namespace CampusNetGuard
                 }
                 else
                 {
-                    if (restoreIpv6Ok && restoreIpv6Attempted)
+                    if (restoreIpv6Attempted)
                     {
-                        state.DisabledIpv6AdapterId = null;
-                        state.DisabledIpv6AdapterName = null;
+                        if (restoreIpv6Ok)
+                        {
+                            if (string.Equals(state.DisabledIpv6AdapterName, oldIpv6Adapter, StringComparison.OrdinalIgnoreCase))
+                            {
+                                state.DisabledIpv6AdapterId = null;
+                                state.DisabledIpv6AdapterName = null;
+                            }
+                            if (string.Equals(state.PendingIpv6RestoreAdapterName, oldIpv6Adapter, StringComparison.OrdinalIgnoreCase))
+                                state.PendingIpv6RestoreAdapterName = null;
+                        }
+                        else
+                        {
+                            state.PendingIpv6RestoreAdapterName = oldIpv6Adapter;
+                        }
                     }
                     if (disableAttempted && disableOk)
                     {
