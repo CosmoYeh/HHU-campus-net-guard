@@ -1,5 +1,13 @@
 # CampusNetGuard
 
+> **重要说明：本项目针对河海大学校园网认证系统（ePortal，<http://eportal.hhu.edu.cn/>）开发。**
+> 本项目是第三方工具，不是河海大学官方软件，不代表学校发布、认可或提供支持。
+
+这是一款面向河海大学 ePortal 的 Windows 校园网自动认证工具，不使用 Chrome/ChromeDriver，而是直接识别并调用认证接口。工具提供后台自动认证、断线保活、DNS 与 DHCP 异常修复、校园网 IPv6 自动管理和图形配置器，**主要服务于无法使用学校无感认证的有线接入设备**；无线接入作为备用支持保留。
+
+- 公开仓库：<https://github.com/CosmoYeh/HHU-campus-net-guard>
+- 最新压缩包：<https://github.com/CosmoYeh/HHU-campus-net-guard/releases/latest>
+
 ## 无线接入优先使用学校无感认证
 
 如果电脑通过**河海大学校园无线网**接入，请优先启用学校提供的自动无感认证，无线接入通常不需要安装本工具。建议按以下顺序设置：
@@ -8,15 +16,7 @@
 2. 登录河海大学校园网认证管理或自助服务后台，开启 **“自动无感认证”**（页面也可能显示为“无感知认证”或“自动登录”，以学校实际页面名称为准）。
 3. 重新连接校园无线网。学校系统识别到固定的设备 MAC 地址和已开启的无感认证后，即可自动完成认证。
 
-**本工具主要面向无法使用学校无感认证的有线接入设备。** 无线接入仍保留在本工具的支持范围内，但仅作为无法启用学校无感认证时的备用方案。
-
-> **重要说明：本项目针对河海大学校园网认证系统（ePortal，<http://eportal.hhu.edu.cn/>）开发。**
-> 本项目是第三方工具，不是河海大学官方软件，不代表学校发布、认可或提供支持。
-
-面向河海大学 ePortal 的 Windows 校园网自动认证工具。它不使用 Chrome/ChromeDriver，直接识别并调用认证接口。
-
-- 公开仓库：<https://github.com/CosmoYeh/HHU-campus-net-guard>
-- 最新压缩包：<https://github.com/CosmoYeh/HHU-campus-net-guard/releases/latest>
+无线接入仍保留在本工具的支持范围内，但仅作为无法启用学校无感认证时的备用方案。
 
 ## 给其他电脑使用：完整步骤
 
