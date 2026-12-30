@@ -13,6 +13,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 
 namespace CampusNetGuard
@@ -614,6 +615,47 @@ namespace CampusNetGuard
             NetworkSnapshot managed;
             Collect(config, out managed);
             return managed ?? fallback;
+        }
+
+        public static bool WaitForUsableIp(string adapterId, int timeoutMilliseconds)
+        {
+            if (string.IsNullOrWhiteSpace(adapterId)) return false;
+            Stopwatch elapsed = Stopwatch.StartNew();
+            while (elapsed.ElapsedMilliseconds < timeoutMilliseconds)
+            {
+                foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (nic.OperationalStatus != OperationalStatus.Up ||
+                        !string.Equals(nic.Id, adapterId, StringComparison.OrdinalIgnoreCase)) continue;
+                    try
+                    {
+                        bool hasAddress = false;
+                        bool hasGateway = false;
+                        IPInterfaceProperties properties = nic.GetIPProperties();
+                        foreach (UnicastIPAddressInformation address in properties.UnicastAddresses)
+                        {
+                            if (address.Address.AddressFamily == AddressFamily.InterNetwork &&
+                                !address.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+                            {
+                                hasAddress = true;
+                                break;
+                            }
+                        }
+                        foreach (GatewayIPAddressInformation gateway in properties.GatewayAddresses)
+                        {
+                            if (gateway.Address.AddressFamily == AddressFamily.InterNetwork)
+                            {
+                                hasGateway = true;
+                                break;
+                            }
+                        }
+                        if (hasAddress && hasGateway) return true;
+                    }
+                    catch { }
+                }
+                Thread.Sleep(250);
+            }
+            return false;
         }
 
         public static bool IsManaged(NetworkSnapshot snapshot, GuardConfig config)
@@ -1457,6 +1499,13 @@ namespace CampusNetGuard
                         "，SSID=" + (snapshot.Ssid ?? "") + "，IPv4=" + string.Join(",", snapshot.Ipv4Addresses.ToArray()) +
                         "，DNS=" + string.Join(",", snapshot.DnsServers.ToArray()));
 
+            if (!diagnosisOnly && !snapshot.HasUsableIp &&
+                NetworkManager.WaitForUsableIp(snapshot.AdapterId, 5000))
+            {
+                snapshot = NetworkManager.RefreshManaged(config, snapshot);
+                if (state.OnCampus) TryFastPortalLogin(config, state);
+            }
+
             if (!diagnosisOnly)
             {
                 if (!string.IsNullOrWhiteSpace(state.DnsManagedAdapterName) &&
@@ -1481,8 +1530,13 @@ namespace CampusNetGuard
 
                 if (config.DisableIpv6OnCampus)
                 {
-                    if (NetworkManager.SetIpv6Binding(
-                        config, snapshot.AdapterName, false, "避免交易软件优先访问不可用的校园网 IPv6"))
+                    bool alreadyDisabled =
+                        string.Equals(state.DisabledIpv6AdapterName, snapshot.AdapterName, StringComparison.OrdinalIgnoreCase) &&
+                        (string.IsNullOrWhiteSpace(state.DisabledIpv6AdapterId) ||
+                         string.Equals(state.DisabledIpv6AdapterId, snapshot.AdapterId, StringComparison.OrdinalIgnoreCase));
+                    if (!alreadyDisabled &&
+                        NetworkManager.SetIpv6Binding(
+                            config, snapshot.AdapterName, false, "避免交易软件优先访问不可用的校园网 IPv6"))
                     {
                         state.DisabledIpv6AdapterId = snapshot.AdapterId;
                         state.DisabledIpv6AdapterName = snapshot.AdapterName;
@@ -1728,6 +1782,8 @@ namespace CampusNetGuard
             bool wiredAdapterMatches = false;
             bool wirelessAdapterMatches = false;
             bool hasActiveWirelessGateway = false;
+            string activeAdapterName = null;
+            string wirelessCandidateName = null;
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.OperationalStatus != OperationalStatus.Up ||
@@ -1749,10 +1805,22 @@ namespace CampusNetGuard
                 if (!hasGateway) continue;
                 bool wireless = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
                                 Regex.IsMatch(nic.Description ?? "", "(?i)wi-?fi|wireless|wlan|无线");
-                if (wireless) hasActiveWirelessGateway = true;
+                if (wireless)
+                {
+                    hasActiveWirelessGateway = true;
+                    if (string.IsNullOrEmpty(wirelessCandidateName)) wirelessCandidateName = nic.Name;
+                }
                 if (!string.Equals(nic.Id, adapterId, StringComparison.OrdinalIgnoreCase)) continue;
-                if (wireless) wirelessAdapterMatches = true;
-                else wiredAdapterMatches = true;
+                if (wireless)
+                {
+                    wirelessAdapterMatches = true;
+                    activeAdapterName = nic.Name;
+                }
+                else
+                {
+                    wiredAdapterMatches = true;
+                    activeAdapterName = nic.Name;
+                }
             }
 
             bool eligible = wiredAdapterMatches;
@@ -1761,8 +1829,47 @@ namespace CampusNetGuard
                 List<string> ssids = NetworkManager.GetWifiSsids();
                 bool campusSsid = NetworkManager.IsCampusWirelessNetwork(config, ssids);
                 eligible = campusSsid || (wirelessAdapterMatches && ssids.Count == 0);
+                if (eligible) activeAdapterName = wirelessCandidateName;
             }
-            if (!eligible) return;
+            if (!eligible || string.IsNullOrWhiteSpace(activeAdapterName)) return;
+
+            string oldIpv6Adapter = state.DisabledIpv6AdapterName;
+            string oldDnsAdapter = state.DnsManagedAdapterName;
+            bool disableAttempted = config.DisableIpv6OnCampus &&
+                                    !string.Equals(oldIpv6Adapter, activeAdapterName, StringComparison.OrdinalIgnoreCase);
+            bool restoreIpv6Attempted = !string.IsNullOrWhiteSpace(oldIpv6Adapter) &&
+                                        !string.Equals(oldIpv6Adapter, activeAdapterName, StringComparison.OrdinalIgnoreCase);
+            bool restoreDnsAttempted = !string.IsNullOrWhiteSpace(oldDnsAdapter) &&
+                                       !string.Equals(oldDnsAdapter, activeAdapterName, StringComparison.OrdinalIgnoreCase);
+            bool disableOk = !disableAttempted;
+            bool restoreIpv6Ok = !restoreIpv6Attempted;
+            bool restoreDnsOk = !restoreDnsAttempted;
+
+            Task disableTask = null;
+            Task restoreTask = null;
+            if (disableAttempted)
+            {
+                disableTask = Task.Run(delegate
+                {
+                    disableOk = NetworkManager.SetIpv6Binding(
+                        config, activeAdapterName, false, "并发快速认证时同步禁用新校园网网卡的 IPv6");
+                });
+            }
+            if (restoreIpv6Attempted || restoreDnsAttempted)
+            {
+                restoreTask = Task.Run(delegate
+                {
+                    if (restoreIpv6Attempted)
+                    {
+                        restoreIpv6Ok = NetworkManager.SetIpv6Binding(
+                            config, oldIpv6Adapter, true, "并发快速认证时同步恢复旧校园网网卡的 IPv6");
+                    }
+                    if (restoreDnsAttempted)
+                    {
+                        restoreDnsOk = NetworkManager.SetDnsToDhcp(config, oldDnsAdapter);
+                    }
+                });
+            }
 
             int originalTimeout = config.TimeoutSeconds;
             try
@@ -1795,6 +1902,43 @@ namespace CampusNetGuard
             finally
             {
                 config.TimeoutSeconds = originalTimeout;
+                List<Task> parallelTasks = new List<Task>();
+                if (disableTask != null) parallelTasks.Add(disableTask);
+                if (restoreTask != null) parallelTasks.Add(restoreTask);
+                bool completed = parallelTasks.Count == 0 || Task.WaitAll(parallelTasks.ToArray(), 15000);
+                if (!completed)
+                {
+                    Logger.Warn("IPv6 并发切换超过 15 秒，将由后续完整检查继续处理");
+                }
+                else
+                {
+                    if (restoreIpv6Attempted && !restoreIpv6Ok)
+                    {
+                        restoreIpv6Ok = NetworkManager.SetIpv6Binding(
+                            config, oldIpv6Adapter, true, "旧校园网网卡 IPv6 恢复重试");
+                    }
+                    if (restoreIpv6Ok && restoreIpv6Attempted)
+                    {
+                        state.DisabledIpv6AdapterId = null;
+                        state.DisabledIpv6AdapterName = null;
+                    }
+                    if (disableAttempted && disableOk)
+                    {
+                        NetworkInterface active = NetworkInterface.GetAllNetworkInterfaces().FirstOrDefault(
+                            delegate(NetworkInterface n)
+                            {
+                                return string.Equals(n.Name, activeAdapterName, StringComparison.OrdinalIgnoreCase);
+                            });
+                        state.DisabledIpv6AdapterId = active == null ? null : active.Id;
+                        state.DisabledIpv6AdapterName = activeAdapterName;
+                    }
+                    if (restoreDnsOk && restoreDnsAttempted)
+                    {
+                        state.DnsManagedAdapterId = null;
+                        state.DnsManagedAdapterName = null;
+                    }
+                    SaveState(state);
+                }
             }
         }
 
