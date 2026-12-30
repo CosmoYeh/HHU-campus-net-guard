@@ -899,7 +899,7 @@ namespace CampusNetGuard
             return result;
         }
 
-        private static bool LooksLikePortal(Uri uri, string body)
+        internal static bool LooksLikePortal(Uri uri, string body)
         {
             string url = uri == null ? "" : uri.AbsoluteUri;
             string text = body ?? "";
@@ -1385,6 +1385,10 @@ namespace CampusNetGuard
             config.Normalize();
             RuntimeState state = LoadState();
             bool stateFileExisted = File.Exists(Paths.StateFile);
+            if (!diagnosisOnly && stateFileExisted && state.OnCampus)
+            {
+                TryFastPortalLogin(config, state);
+            }
             NetworkSnapshot managed;
             NetworkSnapshot snapshot = NetworkManager.Collect(config, out managed);
             if (managed == null)
@@ -1705,6 +1709,55 @@ namespace CampusNetGuard
                 DnsManagedAdapterName = state.DnsManagedAdapterName
             });
             return lastResult == "success" ? 0 : 1;
+        }
+
+        private static void TryFastPortalLogin(GuardConfig config, RuntimeState state)
+        {
+            string adapterId = (state.NetworkKey ?? "").Split('|')[0];
+            bool adapterMatches = false;
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus == OperationalStatus.Up &&
+                    string.Equals(nic.Id, adapterId, StringComparison.OrdinalIgnoreCase))
+                {
+                    adapterMatches = true;
+                    break;
+                }
+            }
+            if (!adapterMatches) return;
+
+            int originalTimeout = config.TimeoutSeconds;
+            try
+            {
+                config.TimeoutSeconds = Math.Min(3, originalTimeout);
+                HttpSession session = new HttpSession(config);
+                Logger.Info("快速唤醒认证：检查校园门户会话状态");
+                HttpFetchResult portalProbe = session.Fetch(config.PortalUrl, 10, false);
+                string finalUrl = portalProbe.FinalUri == null ? "" : portalProbe.FinalUri.AbsoluteUri;
+                if (Regex.IsMatch(finalUrl, "(?i)success\\.jsp|redirectortosuccess"))
+                {
+                    Logger.Info("快速唤醒认证：校园会话仍然有效");
+                    return;
+                }
+                Logger.Info("快速唤醒认证：校园会话已失效，立即登录");
+                HealthResult hint = new HealthResult { PortalHintUrl = finalUrl, DnsOk = true };
+                LoginInfo loginInfo = PortalClient.Discover(config, hint, session);
+                if (loginInfo.AlreadyAuthenticated) return;
+
+                string message;
+                string resultCode;
+                bool success = PortalClient.AttemptLogin(config, loginInfo, session, out message, out resultCode);
+                Logger.Info("快速唤醒认证：" + (success ? "成功" : "失败") + "，result=" +
+                            (resultCode ?? "(empty)") + (string.IsNullOrEmpty(message) ? "" : "，message=" + message));
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("快速认证未完成，转入完整检查：" + ex.Message);
+            }
+            finally
+            {
+                config.TimeoutSeconds = originalTimeout;
+            }
         }
 
         private static RuntimeState LoadState()

@@ -86,12 +86,12 @@ $taskXml = @"
     </LogonTrigger>
     <EventTrigger>
       <Enabled>true</Enabled>
-      <Delay>PT2S</Delay>
+      <Delay>PT1S</Delay>
       <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-NetworkProfile/Operational"&gt;&lt;Select Path="Microsoft-Windows-NetworkProfile/Operational"&gt;*[System[(EventID=10000)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
     </EventTrigger>
     <EventTrigger>
       <Enabled>true</Enabled>
-      <Delay>PT2S</Delay>
+      <Delay>PT0S</Delay>
       <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and (EventID=1)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
     </EventTrigger>
   </Triggers>
