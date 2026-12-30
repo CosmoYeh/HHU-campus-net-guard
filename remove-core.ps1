@@ -67,6 +67,13 @@ if (Test-Path -LiteralPath $policyBackupPath) {
         } else {
             Remove-ItemProperty -LiteralPath $nlaKey -Name 'EnableActiveProbing' -ErrorAction SilentlyContinue
         }
+        if ($backup.PSObject.Properties.Name -contains 'PassivePollPeriodExists') {
+            if ($backup.PassivePollPeriodExists) {
+                Set-ItemProperty -LiteralPath $nlaKey -Name 'PassivePollPeriod' -Value ([int]$backup.PassivePollPeriodValue) -ErrorAction Stop
+            } else {
+                Remove-ItemProperty -LiteralPath $nlaKey -Name 'PassivePollPeriod' -ErrorAction SilentlyContinue
+            }
+        }
         if ($backup.NoActiveProbeExists) {
             Set-ItemProperty -LiteralPath $ncsPolicyKey -Name 'NoActiveProbe' -Value ([int]$backup.NoActiveProbeValue) -ErrorAction Stop
         } else {
