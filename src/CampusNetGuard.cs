@@ -1734,6 +1734,98 @@ namespace CampusNetGuard
         }
     }
 
+    internal static class KeepAliveEngine
+    {
+        public static int Run(GuardConfig config, bool quiet)
+        {
+            config.Normalize();
+            RuntimeState state;
+            try
+            {
+                if (!File.Exists(Paths.StateFile)) return 0;
+                state = Json.Deserialize<RuntimeState>(File.ReadAllText(Paths.StateFile, Encoding.UTF8));
+            }
+            catch
+            {
+                return 0;
+            }
+
+            if (state == null || !state.OnCampus || string.IsNullOrWhiteSpace(state.NetworkKey)) return 0;
+            string adapterId = state.NetworkKey.Split('|')[0];
+            NetworkInterface active = null;
+            foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
+            {
+                if (nic.OperationalStatus != OperationalStatus.Up ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                if (string.Equals(nic.Id, adapterId, StringComparison.OrdinalIgnoreCase))
+                {
+                    active = nic;
+                    break;
+                }
+            }
+            if (active == null) return 0;
+
+            bool usable = false;
+            bool hasGateway = false;
+            try
+            {
+                IPInterfaceProperties properties = active.GetIPProperties();
+                foreach (UnicastIPAddressInformation address in properties.UnicastAddresses)
+                {
+                    if (address.Address.AddressFamily == AddressFamily.InterNetwork &&
+                        !address.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+                    {
+                        usable = true;
+                        break;
+                    }
+                }
+                foreach (GatewayIPAddressInformation gateway in properties.GatewayAddresses)
+                {
+                    if (gateway.Address.AddressFamily == AddressFamily.InterNetwork)
+                    {
+                        hasGateway = true;
+                        break;
+                    }
+                }
+            }
+            catch { }
+            if (!usable || !hasGateway) return GuardEngine.RunOnce(config, quiet, false, false);
+
+            int originalTimeout = config.TimeoutSeconds;
+            try
+            {
+                config.TimeoutSeconds = 2;
+                HttpSession session = new HttpSession(config);
+                try
+                {
+                    HttpFetchResult ncsi = session.Fetch("http://www.msftncsi.com/ncsi.txt", 6, true);
+                    if (ncsi.StatusCode == 200 &&
+                        (ncsi.Body ?? "").IndexOf("Microsoft NCSI", StringComparison.OrdinalIgnoreCase) >= 0)
+                    {
+                        return 0;
+                    }
+                    string portal = PortalClient.ExtractPortalTarget(ncsi.Body, ncsi.FinalUri, config);
+                    if (!string.IsNullOrEmpty(portal))
+                        return GuardEngine.RunOnce(config, quiet, false, false);
+                }
+                catch { }
+
+                try
+                {
+                    HttpFetchResult fallback = session.Fetch("https://www.baidu.com/", 4, false);
+                    if (fallback.StatusCode >= 200 && fallback.StatusCode < 400) return 0;
+                }
+                catch { }
+                return GuardEngine.RunOnce(config, quiet, false, false);
+            }
+            finally
+            {
+                config.TimeoutSeconds = originalTimeout;
+            }
+        }
+    }
+
     internal static class Program
     {
         private static int Main(string[] args)
@@ -1773,11 +1865,15 @@ namespace CampusNetGuard
                     Console.WriteLine("配置文件存在: " + File.Exists(Paths.ConfigFile));
                     return command == "diagnose" && !health.Healthy ? 1 : 0;
                 }
-                if (command == "run" || command == "once")
+                if (command == "run" || command == "once" || command == "keepalive")
                 {
-                    GuardConfig config = LoadConfigOrDefault();
-                    bool force = args.Any(delegate(string a) { return a.Equals("--force", StringComparison.OrdinalIgnoreCase); });
-                    return GuardEngine.RunOnce(config, quiet, false, force);
+                    return RunExclusive(delegate
+                    {
+                        GuardConfig config = LoadConfigOrDefault();
+                        if (command == "keepalive") return KeepAliveEngine.Run(config, quiet);
+                        bool force = args.Any(delegate(string a) { return a.Equals("--force", StringComparison.OrdinalIgnoreCase); });
+                        return GuardEngine.RunOnce(config, quiet, false, force);
+                    });
                 }
                 if (command == "reset-network")
                 {
@@ -1809,6 +1905,19 @@ namespace CampusNetGuard
             GuardConfig config = Json.Deserialize<GuardConfig>(File.ReadAllText(Paths.ConfigFile, Encoding.UTF8));
             config.Normalize();
             return config;
+        }
+
+        private static int RunExclusive(Func<int> action)
+        {
+            using (Mutex mutex = new Mutex(false, "Local\\CampusNetGuard-Operation"))
+            {
+                bool acquired;
+                try { acquired = mutex.WaitOne(0); }
+                catch (AbandonedMutexException) { acquired = true; }
+                if (!acquired) return 0;
+                try { return action(); }
+                finally { mutex.ReleaseMutex(); }
+            }
         }
 
         private static int Setup(string[] args)
@@ -2029,6 +2138,7 @@ namespace CampusNetGuard
             Console.WriteLine("CampusNetGuard 1.0.0");
             Console.WriteLine("  setup          交互设置账号、加密密码和校园网络识别规则");
             Console.WriteLine("  run [--quiet] [--force]  执行一次完整检查、续租、DNS 修复和认证");
+            Console.WriteLine("  keepalive [--quiet]  发送轻量保活请求，失效时立即完整认证");
             Console.WriteLine("  status         显示当前网络和联网状态（不修改系统）");
             Console.WriteLine("  diagnose       执行只读诊断");
             Console.WriteLine("  reset-network  手动对校园网网卡续租并恢复 DHCP DNS");

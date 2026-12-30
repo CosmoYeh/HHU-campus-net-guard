@@ -16,6 +16,7 @@ $installedExe = Join-Path $installDir 'CampusNetGuard.exe'
 $installedBackgroundExe = Join-Path $installDir 'CampusNetGuardBg.exe'
 $configPath = Join-Path $installDir 'config.json'
 $taskName = 'CampusNetGuard'
+$keepAliveTaskName = 'CampusNetGuardKeepAlive'
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]$identity
@@ -83,14 +84,6 @@ $taskXml = @"
       <UserId>$sid</UserId>
       <Delay>PT1S</Delay>
     </LogonTrigger>
-    <TimeTrigger>
-      <Repetition>
-        <Interval>PT30M</Interval>
-        <StopAtDurationEnd>false</StopAtDurationEnd>
-      </Repetition>
-      <StartBoundary>2026-01-01T00:05:00</StartBoundary>
-      <Enabled>true</Enabled>
-    </TimeTrigger>
     <EventTrigger>
       <Enabled>true</Enabled>
       <Delay>PT2S</Delay>
@@ -145,12 +138,73 @@ $createExit = $LASTEXITCODE
 Remove-Item -LiteralPath $taskXmlFile -Force -ErrorAction SilentlyContinue
 if ($createExit -ne 0) { throw "注册计划任务失败，退出码：$createExit" }
 
+$keepAliveTaskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>CampusNetGuard installer</Author>
+    <Description>每 3 分钟发送轻量校园网保活请求，认证失效时立即执行完整认证</Description>
+    <URI>\$keepAliveTaskName</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <TimeTrigger>
+      <Repetition>
+        <Interval>PT3M</Interval>
+        <StopAtDurationEnd>false</StopAtDurationEnd>
+      </Repetition>
+      <StartBoundary>2026-01-01T00:00:00</StartBoundary>
+      <Enabled>true</Enabled>
+    </TimeTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$sid</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT2M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$escapableExe</Command>
+      <Arguments>keepalive --quiet</Arguments>
+      <WorkingDirectory>$escapedDir</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+$keepAliveTaskXmlFile = Join-Path $installDir 'keepalive-task.xml'
+[IO.File]::WriteAllText($keepAliveTaskXmlFile, $keepAliveTaskXml, [Text.Encoding]::Unicode)
+& schtasks.exe /Create /TN $keepAliveTaskName /XML $keepAliveTaskXmlFile /F | Out-Null
+$createKeepAliveExit = $LASTEXITCODE
+Remove-Item -LiteralPath $keepAliveTaskXmlFile -Force -ErrorAction SilentlyContinue
+if ($createKeepAliveExit -ne 0) { throw "注册保活计划任务失败，退出码：$createKeepAliveExit" }
+
 Write-Host '安装完成。'
 Write-Host "控制台程序：$installedExe"
 Write-Host "后台程序：$installedBackgroundExe"
 Write-Host "配置器（工程目录）：$builtConfigUi"
 Write-Host "配置：$configPath"
 Write-Host "日志：$(Join-Path $installDir 'logs\guard.log')"
-Write-Host "计划任务：$taskName（登录后启动 + 每 30 分钟 + 校园网络切换 + 睡眠恢复后）"
+Write-Host "完整检查任务：$taskName（登录后 + 校园网络切换 + 睡眠恢复后）"
+Write-Host "轻量保活任务：$keepAliveTaskName（每 3 分钟）"
 Write-Host '可执行 Start-ScheduledTask -TaskName CampusNetGuard 立即测试，或运行：'
 Write-Host "  `"$installedExe`" diagnose"
