@@ -15,6 +15,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using Microsoft.Win32;
 
 namespace CampusNetGuard
 {
@@ -2132,6 +2133,44 @@ namespace CampusNetGuard
         }
     }
 
+    internal static class NetworkStatusBoost
+    {
+        private const string InternetKey =
+            @"SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters\Internet";
+
+        public static int Begin()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(InternetKey, true))
+                {
+                    if (key == null) return -1;
+                    object probing = key.GetValue("EnableActiveProbing");
+                    if (probing == null || Convert.ToInt32(probing, CultureInfo.InvariantCulture) != 0) return -1;
+                    object current = key.GetValue("PassivePollPeriod");
+                    int original = current == null ? 15 : Convert.ToInt32(current, CultureInfo.InvariantCulture);
+                    key.SetValue("PassivePollPeriod", 1, RegistryValueKind.DWord);
+                    return original;
+                }
+            }
+            catch { return -1; }
+        }
+
+        public static void End(int originalPeriod)
+        {
+            if (originalPeriod < 0) return;
+            try
+            {
+                Thread.Sleep(1200);
+                using (RegistryKey key = Registry.LocalMachine.OpenSubKey(InternetKey, true))
+                {
+                    if (key != null) key.SetValue("PassivePollPeriod", originalPeriod, RegistryValueKind.DWord);
+                }
+            }
+            catch { }
+        }
+    }
+
     internal static class Program
     {
         private static int Main(string[] args)
@@ -2186,7 +2225,9 @@ namespace CampusNetGuard
                         }
                         bool force = args.Any(delegate(string a) { return a.Equals("--force", StringComparison.OrdinalIgnoreCase); });
                         return GuardEngine.RunOnce(config, quiet, false, force);
-                    }, command == "run" || command == "once" ? 40000 : 0);
+                    },
+                    command == "run" || command == "once" ? 40000 : 0,
+                    command != "keepalive");
                 }
                 if (command == "reset-network")
                 {
@@ -2220,7 +2261,7 @@ namespace CampusNetGuard
             return config;
         }
 
-        private static int RunExclusive(Func<int> action, int waitMilliseconds)
+        private static int RunExclusive(Func<int> action, int waitMilliseconds, bool boostNetworkStatus)
         {
             using (Mutex mutex = new Mutex(false, "Local\\CampusNetGuard-Operation"))
             {
@@ -2228,8 +2269,17 @@ namespace CampusNetGuard
                 try { acquired = mutex.WaitOne(waitMilliseconds); }
                 catch (AbandonedMutexException) { acquired = true; }
                 if (!acquired) return 0;
-                try { return action(); }
-                finally { mutex.ReleaseMutex(); }
+                int originalPollPeriod = -1;
+                try
+                {
+                    if (boostNetworkStatus) originalPollPeriod = NetworkStatusBoost.Begin();
+                    return action();
+                }
+                finally
+                {
+                    if (boostNetworkStatus) NetworkStatusBoost.End(originalPollPeriod);
+                    mutex.ReleaseMutex();
+                }
             }
         }
 

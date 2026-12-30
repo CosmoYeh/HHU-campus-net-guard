@@ -300,11 +300,16 @@ else {
         [IO.File]::WriteAllText($policyBackupPath, ($backup | ConvertTo-Json), [Text.UTF8Encoding]::new($false))
     }
 }
+$normalPassivePeriod = if ($backup.PSObject.Properties.Name -contains 'PassivePollPeriodValue') {
+    [int]$backup.PassivePollPeriodValue
+} else {
+    $passiveValue
+}
 New-ItemProperty -LiteralPath $nlaKey -Name 'EnableActiveProbing' -PropertyType DWord -Value 0 -Force | Out-Null
-New-ItemProperty -LiteralPath $nlaKey -Name 'PassivePollPeriod' -PropertyType DWord -Value 1 -Force | Out-Null
+New-ItemProperty -LiteralPath $nlaKey -Name 'PassivePollPeriod' -PropertyType DWord -Value $normalPassivePeriod -Force | Out-Null
 if (-not (Test-Path -LiteralPath $ncsPolicyKey)) { New-Item -Path $ncsPolicyKey -Force | Out-Null }
 New-ItemProperty -LiteralPath $ncsPolicyKey -Name 'NoActiveProbe' -PropertyType DWord -Value 1 -Force | Out-Null
-Write-Host '已关闭 Windows NCSI 主动探测并将被动确认周期设为 1 秒：防止浏览器弹出，同时缩短联网图标恢复时间；卸载时恢复原设置。'
+Write-Host "已关闭 Windows NCSI 主动探测以防止浏览器弹出；平时 PassivePollPeriod 保持原值 $normalPassivePeriod 秒，仅登录/切网/唤醒执行期间临时设为 1 秒，结束后恢复。"
 
 Write-Host '安装完成。'
 Write-Host "控制台程序：$installedExe"
