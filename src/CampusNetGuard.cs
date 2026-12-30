@@ -625,6 +625,17 @@ namespace CampusNetGuard
                    MatchesAny(snapshot.AdapterName, config.AdapterPatterns);
         }
 
+        internal static bool IsCampusWirelessNetwork(GuardConfig config, IEnumerable<string> ssids)
+        {
+            if (ssids == null) return false;
+            foreach (string ssid in ssids)
+            {
+                if (MatchesAny(ssid, config.CampusProfiles) || MatchesAny(ssid, config.CampusSsids))
+                    return true;
+            }
+            return false;
+        }
+
         private static bool MatchesAny(string value, string[] patterns)
         {
             if (string.IsNullOrEmpty(value) || patterns == null) return false;
@@ -655,7 +666,7 @@ namespace CampusNetGuard
             return result;
         }
 
-        private static List<string> GetWifiSsids()
+        internal static List<string> GetWifiSsids()
         {
             List<string> result = new List<string>();
             ProcessResult process = ProcessRunner.Run("netsh.exe", "wlan show interfaces", 10);
@@ -1714,17 +1725,44 @@ namespace CampusNetGuard
         private static void TryFastPortalLogin(GuardConfig config, RuntimeState state)
         {
             string adapterId = (state.NetworkKey ?? "").Split('|')[0];
-            bool adapterMatches = false;
+            bool wiredAdapterMatches = false;
+            bool wirelessAdapterMatches = false;
+            bool hasActiveWirelessGateway = false;
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
             {
-                if (nic.OperationalStatus == OperationalStatus.Up &&
-                    string.Equals(nic.Id, adapterId, StringComparison.OrdinalIgnoreCase))
+                if (nic.OperationalStatus != OperationalStatus.Up ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+                    nic.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                bool hasGateway = false;
+                try
                 {
-                    adapterMatches = true;
-                    break;
+                    foreach (GatewayIPAddressInformation gateway in nic.GetIPProperties().GatewayAddresses)
+                    {
+                        if (gateway.Address.AddressFamily == AddressFamily.InterNetwork)
+                        {
+                            hasGateway = true;
+                            break;
+                        }
+                    }
                 }
+                catch { }
+                if (!hasGateway) continue;
+                bool wireless = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
+                                Regex.IsMatch(nic.Description ?? "", "(?i)wi-?fi|wireless|wlan|无线");
+                if (wireless) hasActiveWirelessGateway = true;
+                if (!string.Equals(nic.Id, adapterId, StringComparison.OrdinalIgnoreCase)) continue;
+                if (wireless) wirelessAdapterMatches = true;
+                else wiredAdapterMatches = true;
             }
-            if (!adapterMatches) return;
+
+            bool eligible = wiredAdapterMatches;
+            if (!eligible && hasActiveWirelessGateway)
+            {
+                List<string> ssids = NetworkManager.GetWifiSsids();
+                bool campusSsid = NetworkManager.IsCampusWirelessNetwork(config, ssids);
+                eligible = campusSsid || (wirelessAdapterMatches && ssids.Count == 0);
+            }
+            if (!eligible) return;
 
             int originalTimeout = config.TimeoutSeconds;
             try
@@ -2182,6 +2220,10 @@ namespace CampusNetGuard
                 throw new Exception("有线校园网活动网卡选择自检失败");
             if (NetworkManager.ChooseManagedSnapshot(new[] { wirelessHotspot }, testConfig) != null)
                 throw new Exception("热点网络不应被识别为校园网");
+            if (!NetworkManager.IsCampusWirelessNetwork(testConfig, new[] { "Other", "Hohai University" }))
+                throw new Exception("校园 Wi-Fi SSID 识别自检失败");
+            if (NetworkManager.IsCampusWirelessNetwork(testConfig, new[] { "Phone Hotspot" }))
+                throw new Exception("热点 SSID 不应被识别为校园 Wi-Fi");
             Console.WriteLine("SELFTEST OK");
             return 0;
         }
