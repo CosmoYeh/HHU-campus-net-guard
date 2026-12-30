@@ -75,7 +75,7 @@
 
 卸载程序会删除：
 
-- `CampusNetGuard` 完整检查任务、`CampusNetGuardKeepAlive` 保活任务及全部触发器；
+- `CampusNetGuard` 完整检查任务、`CampusNetGuardKeepAlive` 保活任务、`CampusNetGuardWlanConnect` 无线提前认证任务及全部触发器；
 - 正在运行的后台程序；
 - `C:\ProgramData\CampusNetGuard` 中的程序、账号密码配置、状态和日志；
 - 程序曾经创建过的旧快捷方式；
@@ -94,6 +94,7 @@
 - 从校园有线切换到匹配的校园 Wi‑Fi SSID 时，快速认证与旧网卡 IPv6 恢复、新 Wi‑Fi 网卡 IPv6 禁用会并发开始；热点 SSID 不匹配时不会进入快速认证；
 - 从其他网络切换到校园网时自动触发；
 - 独立的 `CampusNetGuardKeepAlive` 任务每 3 分钟发送一次轻量保活请求，防止校园网因空闲自动断开认证；
+- 独立的 `CampusNetGuardWlanConnect` 任务监听 WLAN 连接成功事件（Event ID 8001），在 Windows 弹出热点登录浏览器之前尽早等待 DHCP 并开始认证；原 NetworkProfile 1 秒触发器保留为稳定兜底；
 - 轻量保活正常时只发送很小的 HTTP 请求，不启动 PowerShell、不写成功日志、不修改 IPv6、DNS 或租约；只有发现掉线或重定向到认证页时才调用完整认证；
 - 原来的 30 分钟完整定时检查已移除，避免重复执行；
 - 计划任务本身不主动唤醒电脑，也不修改热点或其他非校园网络的租约。

@@ -10,7 +10,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 }
 
 $installDir = Join-Path $env:ProgramData 'CampusNetGuard'
-$taskNames = @('CampusNetGuard', 'CampusNetGuardKeepAlive')
+$taskNames = @('CampusNetGuard', 'CampusNetGuardKeepAlive', 'CampusNetGuardWlanConnect')
 foreach ($taskName in $taskNames) {
     & schtasks.exe /End /TN $taskName 2>$null | Out-Null
     & schtasks.exe /Delete /TN $taskName /F 2>$null | Out-Null

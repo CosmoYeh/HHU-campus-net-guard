@@ -17,6 +17,7 @@ $installedBackgroundExe = Join-Path $installDir 'CampusNetGuardBg.exe'
 $configPath = Join-Path $installDir 'config.json'
 $taskName = 'CampusNetGuard'
 $keepAliveTaskName = 'CampusNetGuardKeepAlive'
+$wlanConnectTaskName = 'CampusNetGuardWlanConnect'
 
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 $principal = [Security.Principal.WindowsPrincipal]$identity
@@ -198,6 +199,63 @@ $createKeepAliveExit = $LASTEXITCODE
 Remove-Item -LiteralPath $keepAliveTaskXmlFile -Force -ErrorAction SilentlyContinue
 if ($createKeepAliveExit -ne 0) { throw "注册保活计划任务失败，退出码：$createKeepAliveExit" }
 
+$wlanConnectTaskXml = @"
+<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.4" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo>
+    <Author>CampusNetGuard installer</Author>
+    <Description>无线网卡连接成功后立即提前检查校园门户并认证，赶在 Windows 热点登录浏览器之前完成</Description>
+    <URI>\$wlanConnectTaskName</URI>
+  </RegistrationInfo>
+  <Triggers>
+    <EventTrigger>
+      <Enabled>true</Enabled>
+      <Delay>PT0S</Delay>
+      <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="Microsoft-Windows-WLAN-AutoConfig/Operational"&gt;&lt;Select Path="Microsoft-Windows-WLAN-AutoConfig/Operational"&gt;*[System[(EventID=8001)]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+    </EventTrigger>
+  </Triggers>
+  <Principals>
+    <Principal id="Author">
+      <UserId>$sid</UserId>
+      <LogonType>InteractiveToken</LogonType>
+      <RunLevel>HighestAvailable</RunLevel>
+    </Principal>
+  </Principals>
+  <Settings>
+    <MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy>
+    <DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
+    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries>
+    <AllowHardTerminate>true</AllowHardTerminate>
+    <StartWhenAvailable>false</StartWhenAvailable>
+    <RunOnlyIfNetworkAvailable>false</RunOnlyIfNetworkAvailable>
+    <IdleSettings>
+      <StopOnIdleEnd>false</StopOnIdleEnd>
+      <RestartOnIdle>false</RestartOnIdle>
+    </IdleSettings>
+    <AllowStartOnDemand>true</AllowStartOnDemand>
+    <Enabled>true</Enabled>
+    <Hidden>false</Hidden>
+    <RunOnlyIfIdle>false</RunOnlyIfIdle>
+    <WakeToRun>false</WakeToRun>
+    <ExecutionTimeLimit>PT2M</ExecutionTimeLimit>
+    <Priority>7</Priority>
+  </Settings>
+  <Actions Context="Author">
+    <Exec>
+      <Command>$escapableExe</Command>
+      <Arguments>early-auth --quiet</Arguments>
+      <WorkingDirectory>$escapedDir</WorkingDirectory>
+    </Exec>
+  </Actions>
+</Task>
+"@
+$wlanConnectTaskXmlFile = Join-Path $installDir 'wlan-connect-task.xml'
+[IO.File]::WriteAllText($wlanConnectTaskXmlFile, $wlanConnectTaskXml, [Text.Encoding]::Unicode)
+& schtasks.exe /Create /TN $wlanConnectTaskName /XML $wlanConnectTaskXmlFile /F | Out-Null
+$createWlanExit = $LASTEXITCODE
+Remove-Item -LiteralPath $wlanConnectTaskXmlFile -Force -ErrorAction SilentlyContinue
+if ($createWlanExit -ne 0) { throw "注册无线提前认证任务失败，退出码：$createWlanExit" }
+
 Write-Host '安装完成。'
 Write-Host "控制台程序：$installedExe"
 Write-Host "后台程序：$installedBackgroundExe"
@@ -206,5 +264,6 @@ Write-Host "配置：$configPath"
 Write-Host "日志：$(Join-Path $installDir 'logs\guard.log')"
 Write-Host "完整检查任务：$taskName（登录后 + 校园网络切换 + 睡眠恢复后）"
 Write-Host "轻量保活任务：$keepAliveTaskName（每 3 分钟）"
+Write-Host "无线提前认证任务：$wlanConnectTaskName（WLAN 连接成功后立即）"
 Write-Host '可执行 Start-ScheduledTask -TaskName CampusNetGuard 立即测试，或运行：'
 Write-Host "  `"$installedExe`" diagnose"

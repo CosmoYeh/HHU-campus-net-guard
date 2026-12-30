@@ -1440,7 +1440,7 @@ namespace CampusNetGuard
             bool stateFileExisted = File.Exists(Paths.StateFile);
             if (!diagnosisOnly && stateFileExisted && state.OnCampus)
             {
-                TryFastPortalLogin(config, state);
+                TryFastPortalLogin(config, state, false);
             }
             NetworkSnapshot managed;
             NetworkSnapshot snapshot = NetworkManager.Collect(config, out managed);
@@ -1503,7 +1503,7 @@ namespace CampusNetGuard
                 NetworkManager.WaitForUsableIp(snapshot.AdapterId, 5000))
             {
                 snapshot = NetworkManager.RefreshManaged(config, snapshot);
-                if (state.OnCampus) TryFastPortalLogin(config, state);
+                if (state.OnCampus) TryFastPortalLogin(config, state, false);
             }
 
             if (!diagnosisOnly)
@@ -1776,14 +1776,17 @@ namespace CampusNetGuard
             return lastResult == "success" ? 0 : 1;
         }
 
-        private static void TryFastPortalLogin(GuardConfig config, RuntimeState state)
+        internal static bool TryFastPortalLogin(GuardConfig config, RuntimeState state, bool waitForWirelessIp)
         {
             string adapterId = (state.NetworkKey ?? "").Split('|')[0];
             bool wiredAdapterMatches = false;
             bool wirelessAdapterMatches = false;
-            bool hasActiveWirelessGateway = false;
+            bool hasActiveWireless = false;
             string activeAdapterName = null;
+            string activeAdapterId = null;
+            bool activeHasGateway = false;
             string wirelessCandidateName = null;
+            string wirelessCandidateId = null;
             foreach (NetworkInterface nic in NetworkInterface.GetAllNetworkInterfaces())
             {
                 if (nic.OperationalStatus != OperationalStatus.Up ||
@@ -1802,36 +1805,54 @@ namespace CampusNetGuard
                     }
                 }
                 catch { }
-                if (!hasGateway) continue;
                 bool wireless = nic.NetworkInterfaceType == NetworkInterfaceType.Wireless80211 ||
                                 Regex.IsMatch(nic.Description ?? "", "(?i)wi-?fi|wireless|wlan|无线");
                 if (wireless)
                 {
-                    hasActiveWirelessGateway = true;
-                    if (string.IsNullOrEmpty(wirelessCandidateName)) wirelessCandidateName = nic.Name;
+                    hasActiveWireless = true;
+                    if (string.IsNullOrEmpty(wirelessCandidateName))
+                    {
+                        wirelessCandidateName = nic.Name;
+                        wirelessCandidateId = nic.Id;
+                    }
                 }
+                if (!hasGateway && !wireless) continue;
                 if (!string.Equals(nic.Id, adapterId, StringComparison.OrdinalIgnoreCase)) continue;
                 if (wireless)
                 {
                     wirelessAdapterMatches = true;
                     activeAdapterName = nic.Name;
+                    activeAdapterId = nic.Id;
+                    activeHasGateway = hasGateway;
                 }
-                else
+                else if (hasGateway)
                 {
                     wiredAdapterMatches = true;
                     activeAdapterName = nic.Name;
+                    activeAdapterId = nic.Id;
+                    activeHasGateway = true;
                 }
             }
 
             bool eligible = wiredAdapterMatches;
-            if (!eligible && hasActiveWirelessGateway)
+            if (!eligible && hasActiveWireless)
             {
                 List<string> ssids = NetworkManager.GetWifiSsids();
                 bool campusSsid = NetworkManager.IsCampusWirelessNetwork(config, ssids);
                 eligible = campusSsid || (wirelessAdapterMatches && ssids.Count == 0);
-                if (eligible) activeAdapterName = wirelessCandidateName;
+                if (eligible)
+                {
+                    activeAdapterName = wirelessCandidateName;
+                    activeAdapterId = wirelessCandidateId;
+                    activeHasGateway = false;
+                }
             }
-            if (!eligible || string.IsNullOrWhiteSpace(activeAdapterName)) return;
+            if (!eligible || string.IsNullOrWhiteSpace(activeAdapterName)) return false;
+            if (!activeHasGateway)
+            {
+                if (!waitForWirelessIp) return false;
+                if (!NetworkManager.WaitForUsableIp(activeAdapterId, 6000)) return false;
+            }
 
             string oldIpv6Adapter = state.DisabledIpv6AdapterName;
             string oldDnsAdapter = state.DnsManagedAdapterName;
@@ -1845,28 +1866,30 @@ namespace CampusNetGuard
             bool restoreIpv6Ok = !restoreIpv6Attempted;
             bool restoreDnsOk = !restoreDnsAttempted;
 
-            Task disableTask = null;
-            Task restoreTask = null;
-            if (disableAttempted)
+            Task networkTask = null;
+            if (disableAttempted || restoreIpv6Attempted || restoreDnsAttempted)
             {
-                disableTask = Task.Run(delegate
+                networkTask = Task.Run(delegate
                 {
-                    disableOk = NetworkManager.SetIpv6Binding(
-                        config, activeAdapterName, false, "并发快速认证时同步禁用新校园网网卡的 IPv6");
-                });
-            }
-            if (restoreIpv6Attempted || restoreDnsAttempted)
-            {
-                restoreTask = Task.Run(delegate
-                {
+                    // 网卡绑定操作在同一个后台线程里依次执行，避免两个 PowerShell 同时改网卡造成冲突。
                     if (restoreIpv6Attempted)
                     {
                         restoreIpv6Ok = NetworkManager.SetIpv6Binding(
                             config, oldIpv6Adapter, true, "并发快速认证时同步恢复旧校园网网卡的 IPv6");
+                        if (!restoreIpv6Ok)
+                        {
+                            restoreIpv6Ok = NetworkManager.SetIpv6Binding(
+                                config, oldIpv6Adapter, true, "旧校园网网卡 IPv6 恢复重试");
+                        }
                     }
                     if (restoreDnsAttempted)
                     {
                         restoreDnsOk = NetworkManager.SetDnsToDhcp(config, oldDnsAdapter);
+                    }
+                    if (disableAttempted && (!restoreIpv6Attempted || restoreIpv6Ok))
+                    {
+                        disableOk = NetworkManager.SetIpv6Binding(
+                            config, activeAdapterName, false, "并发快速认证时同步禁用新校园网网卡的 IPv6");
                     }
                 });
             }
@@ -1882,12 +1905,12 @@ namespace CampusNetGuard
                 if (Regex.IsMatch(finalUrl, "(?i)success\\.jsp|redirectortosuccess"))
                 {
                     Logger.Info("快速唤醒认证：校园会话仍然有效");
-                    return;
+                    return true;
                 }
                 Logger.Info("快速唤醒认证：校园会话已失效，立即登录");
                 HealthResult hint = new HealthResult { PortalHintUrl = finalUrl, DnsOk = true };
                 LoginInfo loginInfo = PortalClient.Discover(config, hint, session);
-                if (loginInfo.AlreadyAuthenticated) return;
+                if (loginInfo.AlreadyAuthenticated) return true;
 
                 string message;
                 string resultCode;
@@ -1902,21 +1925,13 @@ namespace CampusNetGuard
             finally
             {
                 config.TimeoutSeconds = originalTimeout;
-                List<Task> parallelTasks = new List<Task>();
-                if (disableTask != null) parallelTasks.Add(disableTask);
-                if (restoreTask != null) parallelTasks.Add(restoreTask);
-                bool completed = parallelTasks.Count == 0 || Task.WaitAll(parallelTasks.ToArray(), 15000);
+                bool completed = networkTask == null || networkTask.Wait(20000);
                 if (!completed)
                 {
-                    Logger.Warn("IPv6 并发切换超过 15 秒，将由后续完整检查继续处理");
+                    Logger.Warn("IPv6 并发切换超过 20 秒，将由后续完整检查继续处理");
                 }
                 else
                 {
-                    if (restoreIpv6Attempted && !restoreIpv6Ok)
-                    {
-                        restoreIpv6Ok = NetworkManager.SetIpv6Binding(
-                            config, oldIpv6Adapter, true, "旧校园网网卡 IPv6 恢复重试");
-                    }
                     if (restoreIpv6Ok && restoreIpv6Attempted)
                     {
                         state.DisabledIpv6AdapterId = null;
@@ -1940,9 +1955,10 @@ namespace CampusNetGuard
                     SaveState(state);
                 }
             }
+            return true;
         }
 
-        private static RuntimeState LoadState()
+        internal static RuntimeState LoadState()
         {
             try
             {
@@ -2100,15 +2116,22 @@ namespace CampusNetGuard
                     Console.WriteLine("配置文件存在: " + File.Exists(Paths.ConfigFile));
                     return command == "diagnose" && !health.Healthy ? 1 : 0;
                 }
-                if (command == "run" || command == "once" || command == "keepalive")
+                if (command == "run" || command == "once" || command == "keepalive" || command == "early-auth")
                 {
                     return RunExclusive(delegate
                     {
                         GuardConfig config = LoadConfigOrDefault();
                         if (command == "keepalive") return KeepAliveEngine.Run(config, quiet);
+                        if (command == "early-auth")
+                        {
+                            RuntimeState state = GuardEngine.LoadState();
+                            if (!state.OnCampus) return 0;
+                            GuardEngine.TryFastPortalLogin(config, state, true);
+                            return 0;
+                        }
                         bool force = args.Any(delegate(string a) { return a.Equals("--force", StringComparison.OrdinalIgnoreCase); });
                         return GuardEngine.RunOnce(config, quiet, false, force);
-                    });
+                    }, command == "run" || command == "once" ? 12000 : 0);
                 }
                 if (command == "reset-network")
                 {
@@ -2142,12 +2165,12 @@ namespace CampusNetGuard
             return config;
         }
 
-        private static int RunExclusive(Func<int> action)
+        private static int RunExclusive(Func<int> action, int waitMilliseconds)
         {
             using (Mutex mutex = new Mutex(false, "Local\\CampusNetGuard-Operation"))
             {
                 bool acquired;
-                try { acquired = mutex.WaitOne(0); }
+                try { acquired = mutex.WaitOne(waitMilliseconds); }
                 catch (AbandonedMutexException) { acquired = true; }
                 if (!acquired) return 0;
                 try { return action(); }
